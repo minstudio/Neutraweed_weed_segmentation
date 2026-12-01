@@ -46,6 +46,38 @@ def load_package(folder: Path, device: str = "auto", amp: bool = True) -> Any:
     return module.WeedModel(folder, device=None if device == "auto" else device, amp=amp)
 
 
+def masks_on_cpu(model: Any, chunk: int = 8) -> None:
+    """Make a loaded WeedModel return the detector's outputs on the CPU, its masks pasted
+    there `chunk` at a time and thresholded at once (bool).
+
+    torchvision pastes every detection's mask as a float image of the photo's full size on
+    the GPU: up to 300 x 15 MP x 4 bytes for a 15 MP photo, far beyond a 6 GB card. Boxes,
+    scores, classes and the thresholded masks are the same as without this; only this
+    instance's detector changes, not the package. Bool masks compare with the package's
+    mask_threshold as the pasted values would, for any threshold in [0, 1)."""
+    import torch
+    from torchvision.models.detection.roi_heads import paste_masks_in_image
+    from torchvision.models.detection.transform import resize_boxes
+
+    threshold = model.info["detector"]["mask_threshold"]
+
+    def postprocess(result, image_shapes, original_image_sizes):
+        outputs = []
+        for pred, size, original in zip(result, image_shapes, original_image_sizes):
+            boxes = resize_boxes(pred["boxes"], size, original)
+            output = {key: value.cpu() for key, value in pred.items() if key != "masks"}
+            output["boxes"] = boxes.cpu()
+            if "masks" in pred:
+                parts = [(paste_masks_in_image(m.float(), b, original) > threshold).cpu()
+                         for m, b in zip(pred["masks"].split(chunk), boxes.split(chunk))]
+                output["masks"] = (torch.cat(parts) if parts
+                                   else torch.zeros((0, 1, *original), dtype=torch.bool))
+            outputs.append(output)
+        return outputs
+
+    model.detector.transform.postprocess = postprocess
+
+
 def run_inference(config: dict[str, Any]) -> None:
     folder = resolve(config["model"])
     files = image_files(config["images"])

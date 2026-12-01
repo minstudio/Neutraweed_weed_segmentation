@@ -3,7 +3,7 @@
 # the project root. See docs/datasets/mesocosm.md.
 
 # A package made by scripts/twostage/export_twostage.py, run by its own weed_model.py.
-model: exports/weed_twostage_2026-10-23
+model: exports/weed_twostage_2026-11-05
 # The photos, at any depth below this folder, named <YYYYMMDD>_<plot>.JPG (as received).
 images_dir: data/raw/mesocosm
 # Days to use (YYYY-MM-DD); null = all. 2024-12-13 is left out: mostly cotyledons, too small

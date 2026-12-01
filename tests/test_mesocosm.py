@@ -91,11 +91,21 @@ def test_single_species_skips_trays_with_two_broadleaf_weeds():
     two = photo("t2", ("SINAR", "VERPE"), "20250210_B02")
     plants = {one.stem: [plant("VERHE"), plant("VERPE", 0.5), plant("ALOMY")],
               two.stem: [plant("SINAR")]}
-    rows = single_species_rows([one, two], plants, FAMILIES, hand_off_below=0.7)
+    known = set(FAMILIES)
+    rows = single_species_rows([one, two], plants, FAMILIES, known, hand_off_below=0.7)
     assert len(rows) == 1
     row = rows[0]
-    assert (row["species"], row["trays"], row["broadleaf"]) == ("VERHE", 1, 2)
+    assert (row["species"], row["expected"], row["trays"], row["plants"]) == (
+        "VERHE", "VERHE", 1, 2)
     assert row["right"] == 0.5 and row["sure"] == 1 and row["sure_right"] == 1.0
+
+
+def test_single_species_without_a_class_is_right_as_other_plant():
+    tray = photo("t8", ("VERHE",), "20250210_A08")
+    plants = {tray.stem: [plant("other_plant"), plant("VERPE"), plant("ALOMY")]}
+    known = set(FAMILIES) - {"VERHE"}
+    [row] = single_species_rows([tray], plants, FAMILIES, known, hand_off_below=0.7)
+    assert (row["expected"], row["plants"], row["right"]) == ("other_plant", 2, 0.5)
 
 
 def test_find_photos_filters_days_and_rejects_unknown_plots(tmp_path):
@@ -117,7 +127,7 @@ def test_write_report_from_cached_predictions(tmp_path):
     package = tmp_path / "pkg"
     package.mkdir()
     (package / "model.json").write_text(json.dumps({
-        "classes": [{"code": c, "family": f} for c, f in FAMILIES.items()],
+        "classes": [{"code": c, "family": f} for c, f in FAMILIES.items() if c != "VERHE"],
         "handoff": {"min_plant_score": 0.5, "zero_shot_below_species_probability": 0.7},
         "detector": {"detections_per_image": 300}}), encoding="utf-8")
     images = tmp_path / "images"
@@ -125,7 +135,8 @@ def test_write_report_from_cached_predictions(tmp_path):
     out = tmp_path / "out"
     (out / "predictions").mkdir(parents=True)
     cases = {"20250210_A05": [plant("SINAR"), plant("CHEAL")],   # t5 SINAR
-             "20250210_A04": [plant("LOLPE"), plant("CHEAL")]}   # t1 wheat only
+             "20250210_A04": [plant("LOLPE"), plant("CHEAL")],   # t1 wheat only
+             "20250210_A08": [plant("CHEAL")]}                   # t8 VERHE, not a class
     for stem, plants in cases.items():
         (images / f"{stem}.JPG").touch()
         (out / "predictions" / f"{stem}.json").write_text(json.dumps(
@@ -134,8 +145,9 @@ def test_write_report_from_cached_predictions(tmp_path):
     config.update(model=str(package), images_dir=str(images), output_dir=str(out),
                   days=None)
     text = write_report(config, out / "report")
-    # t1's CHEAL is not counted in the headline (no weed sown there)
-    assert "Broadleaf plants named as a sown weed** (trays with weeds sown): 50.0% of 2" in text
+    # only t5 counts in the headline: t1 has no weed sown, t8's VERHE is not a class
+    assert "Broadleaf plants named as a sown weed**: 50.0% of 2, in the trays" in text
+    assert "(t5). Sown but not a class (right as other_plant): VERHE." in text
     with open(out / "report_trays.csv", encoding="utf-8") as f:
         trays = {row["photo"]: row for row in csv.DictReader(f)}
     assert trays["20250210_A04"]["treatment"] == "t1"

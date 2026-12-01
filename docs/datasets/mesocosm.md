@@ -80,10 +80,20 @@ Sheet `plans_semis` gives the layout of each campaign; it is copied into
 
 ### Our classes
 
-All four sown weeds are classes of the classifier: ALOMY and VERPE come only from OPPD, which
-are also trays (0.15 mm/px, [oppd.md](oppd.md)); SINAR from ACRE, CropAndWeed and OPPD; VERHE
-from CropAndWeed. **Wheat (TRZAX) is in none of our datasets**, so the classifier names it
-something else, most likely a grass.
+Checked on the exported packages (2026-10-23 to 2026-11-05), all of which have the same
+detector:
+
+- **Three of the four sown weeds are classes**: ALOMY and VERPE, which come only from OPPD
+  (trays too, at 0.15 mm/px, [oppd.md](oppd.md)), and SINAR (OPPD, ACRE, CropAndWeed).
+- **VERHE is not a class.** CropAndWeed has it, but with too few images, so it was trained
+  inside `other_plant` (the package README lists it among other_plant's taxa). For a VERHE
+  plant, `other_plant` is the right answer. Its closest classes are VERAR and VERPE.
+- **Wheat (TRZAX) is in none of our datasets**, so the right answer for it is also
+  `other_plant`. In practice it may be named a grass (e.g. LOLPE, POAAN).
+- None of the packages was trained on these photos or on the partner's images, so any of them
+  is a fair test. 2026-10-28/-29 share their weights, as do 2026-11-02/-05. The check uses
+  **2026-11-05** (public7, DINOv3), the most recent; 2026-11-02, with the same weights, is
+  the one uploaded to the platform.
 
 ## The species check
 
@@ -94,11 +104,15 @@ species against each tray's sowing:
 - **Broadleaf plants named as a sown weed.** Wheat and ALOMY are grasses, so every broadleaf
   plant in a tray should be one of its sown broadleaf weeds. Broadleaf or grass is taken from
   the predicted class's family. So this is a precision: a SINAR called a grass is missed, not
-  counted wrong. The headline number is over the trays with weeds sown (t2-t9).
+  counted wrong. The headline counts only the trays whose sown weeds are all classes: t2, t3,
+  t5 and t9 (t6 has no broadleaf weed). In the VERHE trays (t4, t7, t8), no broadleaf name can
+  be right.
 - **One sown broadleaf weed** (t3 and t9 VERPE, t4 and t8 VERHE, t5 SINAR; ALOMY in t3 and t4
-  is a grass, and t6 has no broadleaf weed): every broadleaf plant is that species. So the share named so is an accuracy
-  per species and day. It is given for all plants and for those at the export's hand-off
-  probability (0.7) or more.
+  is a grass, and t6 has no broadleaf weed): every broadleaf plant is that species. So the
+  share named so is an accuracy per species and day. It is given for all plants and for those
+  at the export's hand-off probability (0.7) or more. For VERHE the expected name is
+  `other_plant`, and its plants are the broadleaf ones plus those called `other_plant`. Wheat
+  called `other_plant` is among them, so compare with `other_plant` in the wheat-only trays.
 - **Grasses** (wheat or ALOMY) are counted, not scored. In the wheat-only trays (t1), the
   table of predicted classes shows what the model calls wheat.
 - Plants on the rim (box centre in the outer 3%) and under the package's `min_plant_score`
@@ -106,6 +120,12 @@ species against each tray's sowing:
 
 Predictions are cached in `runs/mesocosm/<package>/predictions/` with every detection, so
 changing the scoring settings needs no new run; drawn photos go to `drawings/`.
+
+On a GPU, the detector's masks are pasted on the CPU (`weedseg.deploy.inference.masks_on_cpu`).
+torchvision pastes each detection's mask as a float image of the full photo: at 300
+detections on a 15 MP photo that is about 18 GB, more than any card holds. Results are
+unchanged; this was checked on a crop small enough for both ways. On the GTX 1060 a photo
+takes about 12 s.
 
 Limits:
 

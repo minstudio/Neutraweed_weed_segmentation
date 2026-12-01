@@ -24,7 +24,7 @@ from weedseg.deploy.export import (
     training_data,
     write_splits,
 )
-from weedseg.deploy.inference import image_files, run_inference
+from weedseg.deploy.inference import image_files, masks_on_cpu, run_inference
 from weedseg.eppo import load_taxa
 from weedseg.maskrcnn.model import build_model
 from weedseg.paths import resolve
@@ -242,3 +242,31 @@ def test_class_descriptions_tag_the_crops():
     assert describe_class("ZEAMX", taxa, {"ZEAMX"})["crop"] is True
     assert describe_class("ZEAMX", taxa)["crop"] is False
     assert describe_class("other_plant", taxa, {"ZEAMX"})["crop"] is False
+
+
+def test_masks_on_cpu_gives_the_same_outputs_as_bool():
+    """The patched postprocess keeps boxes, scores and labels, and its bool masks equal the
+    pasted masks thresholded, for an empty and a non-empty detection set."""
+    from types import SimpleNamespace
+
+    from torchvision.models.detection.transform import GeneralizedRCNNTransform
+
+    transform = GeneralizedRCNNTransform(800, 1333, [0.5] * 3, [0.2] * 3).eval()
+    model = SimpleNamespace(info={"detector": {"mask_threshold": 0.5}},
+                            detector=SimpleNamespace(transform=transform))
+    original = transform.postprocess
+    generator = torch.Generator().manual_seed(0)
+    pred = {"boxes": torch.tensor([[10.0, 20, 60, 90], [100, 5, 180, 70], [0, 0, 30, 30]]),
+            "scores": torch.tensor([0.9, 0.6, 0.3]), "labels": torch.ones(3, dtype=torch.int64),
+            "masks": torch.rand(3, 1, 28, 28, generator=generator)}
+    empty = {"boxes": torch.zeros(0, 4), "scores": torch.zeros(0),
+             "labels": torch.zeros(0, dtype=torch.int64), "masks": torch.zeros(0, 1, 28, 28)}
+    sizes, originals = [(200, 250), (200, 250)], [(400, 500), (400, 500)]
+    expected = original([dict(pred), dict(empty)], sizes, originals)
+    masks_on_cpu(model, chunk=2)
+    got = model.detector.transform.postprocess([dict(pred), dict(empty)], sizes, originals)
+    for e, g in zip(expected, got):
+        for key in ("boxes", "scores", "labels"):
+            assert torch.equal(e[key], g[key])
+        assert g["masks"].dtype == torch.bool and g["masks"].shape == e["masks"].shape
+        assert torch.equal(e["masks"] > 0.5, g["masks"])

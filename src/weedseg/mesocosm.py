@@ -8,8 +8,9 @@ labels:
   in a tray should be one of the tray's sown broadleaf weeds (SINAR, VERHE, VERPE). A broadleaf
   plant named anything else is wrong ("off plan"), unless weeds that weren't sown came up from
   the soil (to ask the partner).
-- **One sown broadleaf** (treatments t5, t8, t9): the tray's broadleaf plants are all that
-  species, so the share named so is an accuracy for it.
+- **One sown broadleaf** (t3, t4, t5, t8, t9): the tray's broadleaf plants are all that
+  species, so the share named so is an accuracy for it. A weed the classifier has no class
+  for (VERHE, trained inside other_plant) is right as other_plant.
 - **Grasses** (Poaceae) can be wheat or ALOMY, and the classifier has no wheat class: they are
   counted, not scored. The wheat-only trays (t1) show what the model calls wheat.
 
@@ -186,26 +187,35 @@ def treatment_rows(trays: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def single_species_rows(photos: list[Photo], plants: dict[str, list[dict[str, Any]]],
-                        families: dict[str, str],
+                        families: dict[str, str], known: set[str],
                         hand_off_below: float) -> list[dict[str, Any]]:
     """Per day and species, over the trays where it is the only sown broadleaf weed: the share
     of broadleaf plants named as it, of all of them and of those at `hand_off_below` or more
-    (those the export names rather than hands off)."""
+    (those the export names rather than hands off).
+
+    A species the classifier lacks (not in `known`, e.g. VERHE, trained inside other_plant)
+    is right as other_plant, so its plants are the broadleaf ones plus those called
+    other_plant. Wheat called other_plant counts there too: compare with the wheat-only trays."""
     counts: dict[tuple[str, str], Counter] = defaultdict(Counter)
     for photo in photos:
         broadleaf_sown = [c for c in photo.sown if families.get(c, "") != GRASS_FAMILY]
         if len(broadleaf_sown) != 1:
             continue
-        key = photo.day.isoformat(), broadleaf_sown[0]
+        species = broadleaf_sown[0]
+        expected = species if species in known else OTHER
+        kinds = (SOWN, OFF_PLAN) if species in known else (SOWN, OFF_PLAN, OTHER_PLANT)
+        key = photo.day.isoformat(), species
         counts[key]["trays"] += 1
         for p in plants[photo.stem]:
-            if plant_kind(p["species"], photo.sown, families) not in (SOWN, OFF_PLAN):
+            if plant_kind(p["species"], photo.sown, families) not in kinds:
                 continue
             sure = p["species_probability"] >= hand_off_below
-            right = p["species"] == broadleaf_sown[0]
-            counts[key].update(broadleaf=1, right=right, sure=sure, sure_right=sure and right)
-    return [{"day": day, "species": species, "trays": c["trays"], "broadleaf": c["broadleaf"],
-             "right": c["right"] / c["broadleaf"] if c["broadleaf"] else None,
+            right = p["species"] == expected
+            counts[key].update(plants=1, right=right, sure=sure, sure_right=sure and right)
+    return [{"day": day, "species": species,
+             "expected": species if species in known else OTHER, "trays": c["trays"],
+             "plants": c["plants"],
+             "right": c["right"] / c["plants"] if c["plants"] else None,
              "sure": c["sure"],
              "sure_right": c["sure_right"] / c["sure"] if c["sure"] else None}
             for (day, species), c in sorted(counts.items())]
@@ -241,10 +251,12 @@ def predict_photos(photos: list[Photo], config: dict[str, Any], cache_dir: Path,
     import cv2  # the model's libraries load only when the model runs
     from tqdm import tqdm
 
-    from weedseg.deploy.inference import load_package
+    from weedseg.deploy.inference import load_package, masks_on_cpu
     from weedseg.visualize import draw_plants
 
     model = load_package(resolve(config["model"]), config["device"], config["amp"])
+    if model.device.type == "cuda":  # full-size masks of 300 plants don't fit on the GPU
+        masks_on_cpu(model)
     cache_dir.mkdir(parents=True, exist_ok=True)
     if drawings_dir is not None:
         drawings_dir.mkdir(parents=True, exist_ok=True)
@@ -325,7 +337,8 @@ def write_report(config: dict[str, Any], stem: Path) -> str:
     trays = [tray_row(p, plants[p.stem], families, len(records[p.stem]["plants"]), cap)
              for p in photos]
     treatments = treatment_rows(trays)
-    single = single_species_rows(photos, plants, families, hand_off)
+    known = {c["code"] for c in info["classes"]}
+    single = single_species_rows(photos, plants, families, known, hand_off)
     table = confusion(photos, plants)
 
     stem.parent.mkdir(parents=True, exist_ok=True)
@@ -339,8 +352,12 @@ def write_report(config: dict[str, Any], stem: Path) -> str:
                 for label, counts in table.items()],
                stem.with_name(stem.name + "_confusion.csv"))
 
-    broadleaf = sum(r["broadleaf"] for r in trays if r["sown"] != "-")
-    sown = sum(r["broadleaf_sown"] for r in trays if r["sown"] != "-")
+    # the headline: trays with weeds sown, all of them classes of the classifier
+    scored = [r for r, p in zip(trays, photos) if p.sown and set(p.sown) <= known]
+    broadleaf = sum(r["broadleaf"] for r in scored)
+    sown = sum(r["broadleaf_sown"] for r in scored)
+    scored_treatments = sorted({r["treatment"] for r in scored})
+    unknown = sorted({c for p in photos for c in p.sown} - known)
     shown = classes[:config["confusion_columns"]]
     lines = [
         f"# Mesocosm species check, {folder.name}", "",
@@ -348,17 +365,23 @@ def write_report(config: dict[str, Any], stem: Path) -> str:
         f"plants at plant score >= {min_score}, centre outside the outer "
         f"{config['edge_margin']:.0%} of the photo. Broadleaf and grass come from the "
         f"predicted class. See docs/datasets/mesocosm.md."), "",
-        (f"**Broadleaf plants named as a sown weed** (trays with weeds sown): "
-        f"{_share(sown / broadleaf if broadleaf else None)} of {broadleaf}."), "",
+        (f"**Broadleaf plants named as a sown weed**: "
+        f"{_share(sown / broadleaf if broadleaf else None)} of {broadleaf}, in the trays "
+        f"whose sown weeds are all classes of the classifier "
+        f"({', '.join(scored_treatments) or 'none'})."
+        + (f" Sown but not a class (right as other_plant): {', '.join(unknown)}."
+           if unknown else "")), "",
         (f"Photos whose detections reached the detector's cap ({cap}): "
         f"{sum(r['at_cap'] for r in trays)} of {len(trays)}; they hold more plants than found."),
         "", "## One sown broadleaf weed", "",
         (f"Trays where a single broadleaf weed was sown: share of the broadleaf plants named "
-        f"as it; `sure`: plants at species probability >= {hand_off} (the export names "
-        f"these, the rest go to the zero-shot model)."), "",
-        *_table(single, {"day": "day", "species": "species", "trays": "trays",
-                         "broadleaf": "broadleaf plants", "right": "named as sown",
-                         "sure": "sure", "sure_right": "sure, named as sown"}),
+        f"as expected; `sure`: plants at species probability >= {hand_off} (the export "
+        f"names these, the rest go to the zero-shot model). A species the classifier lacks "
+        f"is expected as other_plant, and its plants include those called other_plant, "
+        f"wheat among them: compare with other_plant in the wheat-only trays (t1)."), "",
+        *_table(single, {"day": "day", "species": "species", "expected": "expected",
+                         "trays": "trays", "plants": "plants", "right": "named as expected",
+                         "sure": "sure", "sure_right": "sure, named as expected"}),
         "", "## Per treatment", "",
         *_table(treatments, {"day": "day", "treatment": "treatment", "sown": "sown",
                              "trays": "trays", "plants": "plants",
