@@ -1,0 +1,10 @@
+treatment,crop,sown_weeds,legend,note
+t1,TRZAX,,Témoin blé,wheat control: wheat only
+t2,TRZAX,SINAR VERPE,SINAR/VERPE,
+t3,TRZAX,ALOMY VERPE,ALOMY/VERPE,
+t4,TRZAX,ALOMY VERHE,ALOMY/VERHE,
+t5,TRZAX,SINAR,SINAR,
+t6,TRZAX,ALOMY,ALOMY,
+t7,TRZAX,SINAR VERHE,SINAR/VERHE,
+t8,TRZAX,VERHE,VERHE,
+t9,TRZAX,VERPE,,missing from the legend; VERPE inferred from the 2024-2025 photos (to confirm with the partner)

@@ -10,7 +10,7 @@ same years, same camera rig. Overlaps matter for two reasons:
   to other fields.
 
 Details and sources are in each dataset's own doc. "~" marks values we estimated or that
-the sources give only roughly. Last updated 2026-10-30.
+the sources give only roughly. Last updated 2026-12-01.
 
 **When adding a dataset:** fill a row in both tables, look for the same place, institution,
 period or rig in the other rows, and record any link under [Known links](#known-links).
@@ -26,6 +26,7 @@ period or rig in the other rows, and record any link under [Known links](#known-
 | [GROUNDBASED_WEED](groundbased_weed.md) | Santa Amalia (Badajoz), Spain: five commercial fields | ~39.0 N, 6.0 W | CSIC, Centre for Automation and Robotics | May-June 2021 and 2022 | commercial tomato fields |
 | [LincolnBeet](lincolnbeet.md) | near Lincoln, UK: fields "Near 30" and "BBRO" (commercial-like), and a walled garden plot | 53.23 N, 0.53 W (one point for all) | University of Lincoln | 22 April - 4 June 2021, 4-12 days per field | sugar beet fields |
 | [ImageWeeds](imageweeds.md) | North Dakota, USA: Agronomy Seed Farm (Casselton), Carrington Research Extension Center, Grand Farm | 46.90 N, 97.21 W; 47.37 N, 99.20 W; 46.72 N, 96.83 W | North Dakota State University | May-Aug 2021, Aug-Sept 2022 | weed trial: seven crops side by side, **potted weeds** set in a line in the centre |
+| [Mesocosm photos](mesocosm.md) (test only, no labels) | the partner's trays, site not given | | the synthetic-images partner (to fill in) | 13 Dec 2024 - 10 Feb 2025, 3 days | 36 trays of wheat, 1-2 sown weeds each |
 | [VCD](vcd.md) | France: INRAE Montoldre; CTIFL Prigonrieux; Fermes Larrère, Liposthey; Bordeaux Sciences Agro | 46.34 N, 3.43 E; 44.85 N, 0.41 E; 44.43 N, 0.86 W; 44.79 N, 0.61 W | Université de Bordeaux (IMS, Bordeaux Sciences Agro, ENSEIRB-Matmeca), CTIFL | 2019-2021, 9 days | rows of maize, bean, leek; sown and natural weeds |
 
 ## How
@@ -39,6 +40,7 @@ period or rig in the other rows, and record any link under [Known links](#known-
 | GROUNDBASED_WEED | hand-held Canon PowerShot SX540 HS | 1-1.5 m | ~0.3 | boxes, tomato and 5 weeds; TOMATO_2's tomatoes unlabelled | ODbL 1.0 | classifier |
 | LincolnBeet | frames of 4K videos, two cameras (12 MP 26 mm, 64 MP 29 mm, equivalent focal lengths) | ~0.5 m | ~0.35 | boxes, beet and weeds without species | none in the original; CC BY 4.0 per Weed-AI | classifier (weeds: "not beet") |
 | ImageWeeds | drone, DJI Phantom 4 Pro V2, looking down (Weed-AI says 70 degrees; the paper gives no angle) | ~3.7 m | ~1.0 | boxes, 5 weed species, potted only; crops and field weeds not boxed | CC BY 4.0 | classifier |
+| Mesocosm photos | Canon EOS 760D, 28 mm (rig not given), cropped by hand to the tray | not given | ~0.2 | none; sown species per tray | not given | species check only (`evaluate_mesocosm.py`) |
 | VCD | covered, lit module; Basler acA2500, 4 mm lens (current module) | 35-45 cm | ~0.23-0.9 (images resized) | boxes of crops and their stems; weeds not boxed | CC BY 4.0 | classifier |
 
 ## Known links
@@ -60,6 +62,11 @@ period or rig in the other rows, and record any link under [Known links](#known-
 - **Plants grown in containers**: OPPD (trays) and ImageWeeds (pots set in the field). Their
   species may be learned together with the container; OPPD's transferred badly to
   CropAndWeed's fields.
+- **Mesocosm photos and the partner's synthetic images.** The partner's cutout library
+  (wheat, and SINAR/VERPE started in November 2026) is probably cut from these trays. Never
+  test on the mesocosm photos while training on synthetic images made from the same trays and
+  days; their 2025-2026 campaign would be the cleaner test. Their ALOMY and VERPE are tray
+  plants like OPPD's, our only source of those two classes.
 - **Weed-AI** is a repository, not a source: its datasets come from many groups (see
   [weedai.md](weedai.md)). Its licence field is what the uploader entered: check the
   original release (LincolnBeet's states none).

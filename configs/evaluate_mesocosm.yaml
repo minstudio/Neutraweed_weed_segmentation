@@ -1,0 +1,41 @@
+# Species check on the partner's mesocosm photos (trays of wheat with known sown weeds, no
+# labels): used by scripts/evaluate/evaluate_mesocosm.py. Relative paths are resolved against
+# the project root. See docs/datasets/mesocosm.md.
+
+# A package made by scripts/twostage/export_twostage.py, run by its own weed_model.py.
+model: exports/weed_twostage_2026-10-23
+# The photos, at any depth below this folder, named <YYYYMMDD>_<plot>.JPG (as received).
+images_dir: data/raw/mesocosm
+# Days to use (YYYY-MM-DD); null = all. 2024-12-13 is left out: mostly cotyledons, too small
+# for the detector at this scale.
+days: ["2025-01-10", "2025-02-10"]
+# Which treatment each tray had per campaign, and what each treatment sowed (from the
+# partner's xlsx; t9 inferred, see the doc).
+plots: configs/mesocosm/plots.csv
+treatments: configs/mesocosm/treatments.csv
+# Families of the sown weeds (grass or broadleaf), when the classifier lacks one of them.
+eppo_taxa: configs/eppo_taxa.csv
+
+# auto = CUDA when available, else CPU.
+device: auto
+# Half precision on CUDA, as the model was evaluated.
+amp: true
+
+# Scoring. The model's predictions are cached with every detection (plant score >= the
+# detector's own threshold), so these can change without running the model again.
+# Plants with a lower plant score don't count (null = the package's handoff.min_plant_score).
+min_plant_score: null
+# A plant whose top species probability is under this goes to the zero-shot model in the
+# export (null = the package's handoff.zero_shot_below_species_probability).
+hand_off_below: null
+# Plants whose box centre lies in this outer share of the photo's width or height don't count:
+# the red tray rim the hand-made crops leave in (1-3% of the side).
+edge_margin: 0.03
+# Classes shown in the report's table of predicted classes per treatment (all are in the CSV).
+confusion_columns: 10
+
+# Output: <output_dir>/predictions/<photo>.json (cache), drawings/<photo>.jpg (when
+# save_drawings, made only when a photo is predicted) and mesocosm_<date>_<time>.md, _trays.csv,
+# _treatments.csv, _confusion.csv. Placeholder {model}: the package's folder name.
+output_dir: "runs/mesocosm/{model}"
+save_drawings: true
