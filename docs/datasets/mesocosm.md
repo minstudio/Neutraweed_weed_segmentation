@@ -106,7 +106,8 @@ species against each tray's sowing:
   the predicted class's family. So this is a precision: a SINAR called a grass is missed, not
   counted wrong. The headline counts only the trays whose sown weeds are all classes: t2, t3,
   t5, t6 and t9 (in t6, ALOMY only, any broadleaf name is wrong). In the VERHE trays (t4, t7,
-  t8), no broadleaf name can be right.
+  t8), no broadleaf name can be right. A sown class that the classifier gives to any
+  broadleaf inflates it (SINAR does, see Results), so read it with the table below.
 - **One sown broadleaf weed** (t3 and t9 VERPE, t4 and t8 VERHE, t5 SINAR; ALOMY in t3 and t4
   is a grass, and t6 has no broadleaf weed): every broadleaf plant is that species. So the
   share named so is an accuracy per species and day. It is given for all plants and for those
@@ -118,8 +119,19 @@ species against each tray's sowing:
 - Plants on the rim (box centre in the outer 3%) and under the package's `min_plant_score`
   don't count. Trays whose detections reach the cap are flagged.
 
-Predictions are cached in `runs/mesocosm/<package>/predictions/` with every detection, so
-changing the scoring settings needs no new run; drawn photos go to `drawings/`.
+**Whole photos or tiles** (`tiles`). The detector resizes what it is given to a short side of
+1088 px. A whole tray (~3500 px) reaches it at ~0.6 mm/px; a 2400 px tile at ~0.44 mm/px,
+CropAndWeed's scale; a 1200 px tile at ~0.22 mm/px, finer than any training image. Tiles
+overlap by `overlap` px, at least the largest single plant. Each plant is kept from the one
+tile whose core holds its box centre; the core is the tile minus half of each overlap. The
+300-detection cap then applies per tile. The classifier's crops come from the tile. A kept
+plant's centre is at least half the overlap from an inner tile edge, and its crop reaches 0.75
+times its box's longer side from the centre. So only plants longer than two-thirds of the
+overlap (~270 px at 400) can get a crop padded with grey where a whole photo would show soil.
+
+Predictions are cached in `runs/mesocosm/<package>/<view>/predictions/` with every detection,
+so changing the scoring settings needs no new run. `<view>` is `whole` or
+`tiles<size>_<overlap>`. Drawn photos go to `drawings/`.
 
 On a GPU, the detector's masks are pasted on the CPU (`weedseg.deploy.inference.masks_on_cpu`).
 torchvision pastes each detection's mask as a float image of the full photo: at 300
@@ -131,8 +143,9 @@ Limits:
 
 - Weeds that weren't sown (seedbank, volunteers) would count as wrong. Whether they came up,
   and whether they were removed, is not known yet (to ask).
-- The VERPE trays are denser than any field and over the detection cap. So their counts are
-  lower bounds, and their shares come from the plants found.
+- The VERPE trays are denser than any field, with several hundred plants each. On whole
+  photos the detector merges them; on 1200 px tiles it finds them one by one, and no tile
+  reaches the cap.
 - Trays, soil and the red rim are not a field. The check says whether the classifier tells
   these species apart in a new setting; it doesn't measure field performance. OPPD's trays
   may make ALOMY and VERPE look easier than they will in fields.
@@ -141,7 +154,7 @@ Limits:
 ## Results
 
 **2026-12-01, `weed_twostage_2026-11-05`** (10 Jan and 10 Feb, 72 photos; report in
-`runs/mesocosm/weed_twostage_2026-11-05/mesocosm_20261201_151910.md`, drawings next to it).
+`runs/mesocosm/weed_twostage_2026-11-05/whole/mesocosm_20261201_151910.md`, drawings next to it).
 **The model is not usable on these photos as it is.**
 
 - **Almost everything goes to the zero-shot model**: of 1,807 plants at plant score >= 0.5,
@@ -156,9 +169,9 @@ Limits:
   - Wheat rows come out as row stretches rather than single plants, and many tufts are
     missed.
   - No photo reaches the 300-detection cap.
-  - At the detector the trays are about 0.6 mm/px, inside the training range, so the cause is
-    density and seedling size more than scale. Running on tiles at native resolution would
-    test this.
+  - At the detector the trays are about 0.6 mm/px, inside the training range. Yet 1200 px
+    tiles separate the seedlings (below), so plants this small need a finer scale than the
+    training range.
 - **SINAR is recognised but not trusted.** In the SINAR-only trays (t5), 83% (Jan) and 72%
   (Feb) of the broadleaf plants are named SINAR as top class, at probabilities of 0.1-0.4.
   The headline, 48.7% of 191 broadleaf plants named as a sown weed, is mostly these.
@@ -170,6 +183,43 @@ Limits:
 - **Wheat** is mostly ECHCG or other_plant (t1: ECHCG 95, other_plant 74, ALOMY 22). Since
   ALOMY is named more in wheat-only trays (22) than in ALOMY-only ones (7), no ALOMY
   prediction here means anything.
+
+**2026-12-01, same package on tiles** (same photos; reports in
+`runs/mesocosm/weed_twostage_2026-11-05/tiles2400_400/mesocosm_20261201_154408.md` and
+`tiles1200_400/mesocosm_20261201_155920.md`). **Small tiles fix the detection of the
+broadleaf seedlings, not their species.**
+
+| View | Plants | At probability >= 0.7 | Named by the export | Median probability | VERPE trays: plants, median box | Time per photo (GTX 1060) |
+|---|---|---|---|---|---|---|
+| whole photo | 1,807 | 9 | 3 | 0.13 | 114, 257-940 px | ~12 s |
+| 2400 px tiles | 4,125 | 32 | 14 | 0.13 | 633, ~165 px | ~12 s |
+| 1200 px tiles | 18,346 | 13 | 11 | 0.07 | 11,177, 75 px (~15 mm) | ~37 s |
+
+- **Detection.** Only 1200 px tiles find the VERPE seedlings one by one, at the size seedlings
+  should have; 2400 px tiles still give clumps (VERPE trays: t2, t3 and t9). No tile reaches
+  the cap. Wheat stays row
+  stretches at every size (median box ~700 px in the wheat-only trays), so the wheat counts
+  mean little. The config uses 1200 px tiles since then.
+- **No confident name is right.** At 1200 px the export would name 11 plants, all as species
+  that weren't sown (SOLNI, BEAVA, ECHCG, GASPA). At 2400 px, 22 of the 32 confident plants are
+  ALOMY, half of them in the wheat-only trays.
+- **VERPE is not recognised, now that its plants are found singly.** In the trays where it is the
+  only broadleaf weed (t3, t9), 0.3% (Jan) and 1.3% (Feb) of 6,298 broadleaf plants are named
+  VERPE. Its probability has a
+  median of 0.02, and it ranks a median 10th of 68 classes. They are named SINAR, GASPA, BEAVA
+  and SOLNI. This is the classifier's failure, not the detector's.
+- **SINAR is the default broadleaf name.** It is the top class for 36% of the broadleaf plants
+  in the VERPE-only trays and 30% in the VERHE-only ones, against 67% in the SINAR-only trays.
+  So there is some SINAR signal, but always under 0.7. The headline, 15% (1200) and 24%
+  (2400), and t2's 23-43% come mostly from VERPE called SINAR, so they mean nothing.
+- **VERHE** is `other_plant` for 10-21% of its plants, less than wheat is in the wheat-only
+  trays (32%).
+- **ALOMY** has no signal: at 1200 px it is named 72 times in the wheat-only trays and 64 in the
+  ALOMY-only ones.
+
+So on these trays the classifier does not know these species at this stage, at any scale. As a
+test, the photos now show that; fixing it needs examples like them in training, e.g. the
+partner's cutouts, which rules these same trays out as a test (see the top of this page).
 
 ## Open questions for the partner
 
