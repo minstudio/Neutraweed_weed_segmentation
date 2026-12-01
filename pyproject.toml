@@ -1,5 +1,5 @@
 [project]
-name = "weed-segmentation"
+name = "neutraweed-weed-segmentation"
 version = "0.1.0"
 description = "Weed detection and species recognition for robotic precision weeding"
 requires-python = ">=3.12,<3.13"
