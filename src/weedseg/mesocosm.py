@@ -20,19 +20,25 @@ not counted wrong: the broadleaf shares are precisions. Plants of `other_plant` 
 apart.
 
 The model is an exported package (scripts/twostage/export_twostage.py), run by its own
-weed_model.py. Its predictions are cached per photo, with every detection the detector keeps
+weed_model.py, on each whole photo or on overlapping tiles of it (`tiles`). The detector
+resizes what it is given to a short side of 1088 px, so a whole tray reaches it at about
+0.6 mm/px; tiles show it the plants larger. A plant found by several tiles is kept from the
+tile whose core (the tile minus half of each overlap) holds its box centre. Its predictions are cached per photo, with every detection the detector keeps
 (min_plant_score 0), so the scoring settings can change without running the model again.
 scripts/evaluate/evaluate_mesocosm.py runs it.
 """
 
 import csv
 import json
+import math
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any
+
+import numpy as np
 
 from weedseg.eppo import load_taxa
 from weedseg.paths import resolve
@@ -146,8 +152,9 @@ def kept_plants(record: dict[str, Any], min_plant_score: float,
 
 
 def tray_row(photo: Photo, plants: list[dict[str, Any]], families: dict[str, str],
-             detections: int, cap: int) -> dict[str, Any]:
-    """One photo's counts: plants, kinds, plants handed off, and each sown weed's count."""
+             at_cap: bool) -> dict[str, Any]:
+    """One photo's counts: plants, kinds, plants handed off, and each sown weed's count.
+    `at_cap`: the detector stopped at its cap on the photo (or on one of its tiles)."""
     kinds = Counter(plant_kind(p["species"], photo.sown, families) for p in plants)
     named = Counter(p["species"] for p in plants)
     broadleaf = kinds[SOWN] + kinds[OFF_PLAN]
@@ -163,8 +170,7 @@ def tray_row(photo: Photo, plants: list[dict[str, Any]], families: dict[str, str
         "top_off_plan": ", ".join(f"{code} {n}" for code, n in Counter(
             p["species"] for p in plants
             if plant_kind(p["species"], photo.sown, families) == OFF_PLAN).most_common(3)),
-        # the detector stops at `cap` detections: a tray that reaches it has more plants
-        "at_cap": detections >= cap,
+        "at_cap": at_cap,
     }
 
 
@@ -234,6 +240,76 @@ def confusion(photos: list[Photo],
 # --- running the model ---
 
 
+def tile_starts(length: int, size: int, overlap: int) -> list[int]:
+    """Starts of the tiles along one side: as few as cover `length` with tiles of `size`
+    overlapping by at least `overlap`, spread evenly from 0 to length - size."""
+    if length <= size:
+        return [0]
+    if not 0 <= overlap < size:
+        raise ValueError(f"overlap must be at least 0 and less than size, not {overlap}")
+    n = math.ceil((length - overlap) / (size - overlap))  # >= 2, since length > size
+    return [round(i * (length - size) / (n - 1)) for i in range(n)]
+
+
+def tile_cores(length: int, size: int, starts: list[int]) -> list[tuple[float, float]]:
+    """Each tile's core along one side: from the middle of the overlap with the previous
+    tile to the middle of the overlap with the next (the photo's edges at the ends)."""
+    ends = [min(start + size, length) for start in starts]
+    cuts = [(ends[i] + starts[i + 1]) / 2 for i in range(len(starts) - 1)]
+    return list(zip([0.0, *cuts], [*cuts, float(length)]))
+
+
+def tile_windows(width: int, height: int,
+                 size: int, overlap: int) -> list[tuple[int, int, int, int, tuple]]:
+    """The tiles of a photo: (x0, y0, x1, y1, core) with core = (cx0, cy0, cx1, cy1); the
+    cores cover the photo once."""
+    xs, ys = tile_starts(width, size, overlap), tile_starts(height, size, overlap)
+    x_cores, y_cores = tile_cores(width, size, xs), tile_cores(height, size, ys)
+    return [(x, y, min(x + size, width), min(y + size, height), (cx0, cy0, cx1, cy1))
+            for y, (cy0, cy1) in zip(ys, y_cores) for x, (cx0, cx1) in zip(xs, x_cores)]
+
+
+def shift_plant(plant: dict[str, Any], dx: int, dy: int) -> dict[str, Any]:
+    """A tile's plant in the photo's pixels (box and polygons moved, mask dropped)."""
+    x, y, w, h = plant["box"]
+    moved = {k: v for k, v in plant.items() if k != "mask"}
+    moved["box"] = [round(x + dx, 1), round(y + dy, 1), w, h]
+    moved["polygons"] = [[[px + dx, py + dy] for px, py in polygon]
+                         for polygon in plant["polygons"]]
+    return moved
+
+
+def predict_tiled(model: Any, image: np.ndarray, size: int,
+                  overlap: int) -> tuple[list[dict[str, Any]], bool]:
+    """The package's plants on the tiles of an RGB photo, in the photo's pixels, each from
+    the tile whose core holds its box centre, most certain first; and whether the detector
+    stopped at its cap on any tile."""
+    height, width = image.shape[:2]
+    cap = model.info["detector"]["detections_per_image"]
+    plants, at_cap = [], False
+    for x0, y0, x1, y1, (cx0, cy0, cx1, cy1) in tile_windows(width, height, size, overlap):
+        found = model.predict(np.ascontiguousarray(image[y0:y1, x0:x1]), min_plant_score=0.0,
+                              masks=False)
+        at_cap |= len(found) >= cap
+        for plant in found:
+            x, y, w, h = plant["box"]
+            cx, cy = x0 + x + w / 2, y0 + y + h / 2
+            if cx0 <= cx < cx1 and cy0 <= cy < cy1:
+                plants.append(shift_plant(plant, x0, y0))
+    return sorted(plants, key=lambda p: -p["plant_score"]), at_cap
+
+
+def view_name(tiles: dict[str, int] | None) -> str:
+    """How the photos are shown to the model, for folder names: whole or tiles<size>_<overlap>."""
+    return "whole" if not tiles else f"tiles{tiles['size']}_{tiles['overlap']}"
+
+
+def output_folder(config: dict[str, Any]) -> Path:
+    """<output_dir> with its placeholders {model} and {view} filled."""
+    return resolve(config["output_dir"].format(model=resolve(config["model"]).name,
+                                               view=view_name(config["tiles"])))
+
+
 def predict_photos(photos: list[Photo], config: dict[str, Any], cache_dir: Path,
                    drawings_dir: Path | None) -> dict[str, dict[str, Any]]:
     """{photo stem: cached prediction}, running the package on the photos not cached yet.
@@ -267,9 +343,16 @@ def predict_photos(photos: list[Photo], config: dict[str, Any], cache_dir: Path,
         image = cv2.imread(str(photo.path), cv2.IMREAD_COLOR)
         if image is None:
             raise FileNotFoundError(f"Can't read the image {photo.path}")
-        plants = model.predict(cv2.cvtColor(image, cv2.COLOR_BGR2RGB), min_plant_score=0.0)
+        rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+        tiles = config["tiles"]
+        if tiles:
+            plants, at_cap = predict_tiled(model, rgb, tiles["size"], tiles["overlap"])
+        else:
+            plants = model.predict(rgb, min_plant_score=0.0)
+            at_cap = len(plants) >= model.info["detector"]["detections_per_image"]
         record = {"image": str(photo.path), "width": image.shape[1], "height": image.shape[0],
-                  "model": resolve(config["model"]).name, "plants": model.to_json(plants)}
+                  "model": resolve(config["model"]).name, "view": view_name(tiles),
+                  "at_cap": at_cap, "plants": model.to_json(plants)}
         (cache_dir / f"{photo.stem}.json").write_text(json.dumps(record), encoding="utf-8")
         records[photo.stem] = record
         if drawings_dir is not None:
@@ -321,7 +404,7 @@ def write_report(config: dict[str, Any], stem: Path) -> str:
                          load_treatments(resolve(config["treatments"])), config["days"])
     if not photos:
         raise SystemExit(f"No photos under {config['images_dir']}")
-    out_dir = resolve(config["output_dir"].format(model=folder.name))
+    out_dir = output_folder(config)
     records = predict_photos(photos, config, out_dir / "predictions",
                              out_dir / "drawings" if config["save_drawings"] else None)
 
@@ -334,7 +417,10 @@ def write_report(config: dict[str, Any], stem: Path) -> str:
     cap = info["detector"]["detections_per_image"]
     plants = {p.stem: kept_plants(records[p.stem], min_score, config["edge_margin"])
               for p in photos}
-    trays = [tray_row(p, plants[p.stem], families, len(records[p.stem]["plants"]), cap)
+    # the detector stops at `cap` detections: a photo (or tile) that reaches it has more
+    # plants. Whole-photo records made before 2026-12-01's tiling lack "at_cap".
+    trays = [tray_row(p, plants[p.stem], families,
+                      records[p.stem].get("at_cap", len(records[p.stem]["plants"]) >= cap))
              for p in photos]
     treatments = treatment_rows(trays)
     known = {c["code"] for c in info["classes"]}
@@ -360,7 +446,7 @@ def write_report(config: dict[str, Any], stem: Path) -> str:
     unknown = sorted({c for p in photos for c in p.sown} - known)
     shown = classes[:config["confusion_columns"]]
     lines = [
-        f"# Mesocosm species check, {folder.name}", "",
+        f"# Mesocosm species check, {folder.name}, {view_name(config['tiles'])}", "",
         (f"{len(photos)} photos ({', '.join(sorted({p.day.isoformat() for p in photos}))}), "
         f"plants at plant score >= {min_score}, centre outside the outer "
         f"{config['edge_margin']:.0%} of the photo. Broadleaf and grass come from the "

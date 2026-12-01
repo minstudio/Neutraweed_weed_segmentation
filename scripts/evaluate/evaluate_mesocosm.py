@@ -11,16 +11,14 @@ CSVs, and prints the report.
 from datetime import datetime
 
 from weedseg.config import load_config
-from weedseg.mesocosm import write_report
-from weedseg.paths import resolve
+from weedseg.mesocosm import output_folder, write_report
 
 CONFIG = "configs/evaluate_mesocosm.yaml"
 
 
 def main(config_path: str = CONFIG) -> None:
     config = load_config(config_path)
-    out_dir = resolve(config["output_dir"].format(model=resolve(config["model"]).name))
-    stem = out_dir / f"mesocosm_{datetime.now():%Y%m%d_%H%M%S}"
+    stem = output_folder(config) / f"mesocosm_{datetime.now():%Y%m%d_%H%M%S}"
     print(write_report(config, stem))
     print(f"-> {stem}.md and its CSVs")
 

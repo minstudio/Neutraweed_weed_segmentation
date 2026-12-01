@@ -16,6 +16,17 @@ treatments: configs/mesocosm/treatments.csv
 # Families of the sown weeds (grass or broadleaf), when the classifier lacks one of them.
 eppo_taxa: configs/eppo_taxa.csv
 
+# Show the model overlapping square tiles of each photo instead of the whole photo (null =
+# the whole photo). The detector resizes what it gets to a short side of 1088 px: a whole tray
+# (~3500 px at ~0.2 mm/px) reaches it at ~0.6 mm/px, a 2400 px tile at ~0.44 (CropAndWeed's
+# 0.41), a 1200 px tile at ~0.22 (finer than any training image). overlap: at least the
+# largest single plant (a wheat tuft, ~80 mm = 400 px); each plant is kept from one tile.
+# 1200 is the only size that finds VERPE seedlings one by one (results in the doc); ~37 s a
+# photo on a GTX 1060, against ~12 s at 2400.
+tiles:
+  size: 1200
+  overlap: 400
+
 # auto = CUDA when available, else CPU.
 device: auto
 # Half precision on CUDA, as the model was evaluated.
@@ -36,6 +47,7 @@ confusion_columns: 10
 
 # Output: <output_dir>/predictions/<photo>.json (cache), drawings/<photo>.jpg (when
 # save_drawings, made only when a photo is predicted) and mesocosm_<date>_<time>.md, _trays.csv,
-# _treatments.csv, _confusion.csv. Placeholder {model}: the package's folder name.
-output_dir: "runs/mesocosm/{model}"
+# _treatments.csv, _confusion.csv. Placeholders {model}: the package's folder name; {view}:
+# whole, or tiles<size>_<overlap>, so each way of showing the photos keeps its own cache.
+output_dir: "runs/mesocosm/{model}/{view}"
 save_drawings: true

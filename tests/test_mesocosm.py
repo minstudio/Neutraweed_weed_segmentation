@@ -1,8 +1,10 @@
 import csv
 import json
 from datetime import date
+from itertools import pairwise
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from weedseg.config import load_config
@@ -20,7 +22,10 @@ from weedseg.mesocosm import (
     near_edge,
     parse_name,
     plant_kind,
+    predict_tiled,
     single_species_rows,
+    tile_starts,
+    tile_windows,
     tray_row,
     write_report,
 )
@@ -79,7 +84,7 @@ def test_rim_and_low_scores_are_left_out():
 def test_tray_row_counts_kinds_and_cap():
     plants = [plant("SINAR"), plant("SINAR", 0.5), plant("CHEAL"), plant("ALOMY"),
               plant("other_plant")]
-    row = tray_row(photo(), plants, FAMILIES, detections=300, cap=300)
+    row = tray_row(photo(), plants, FAMILIES, at_cap=True)
     assert (row["plants"], row["grass"], row["other_plant"], row["broadleaf"]) == (5, 1, 1, 3)
     assert row["broadleaf_sown_share"] == pytest.approx(2 / 3)
     assert row["handed_off"] == 1 and row["at_cap"]
@@ -153,3 +158,50 @@ def test_write_report_from_cached_predictions(tmp_path):
     assert trays["20250210_A04"]["treatment"] == "t1"
     assert trays["20250210_A04"]["grass"] == "1"
     assert (out / "report_confusion.csv").is_file()
+
+
+def test_tiles_overlap_enough_and_their_cores_cover_the_photo_once():
+    assert tile_starts(1000, 2400, 400) == [0]  # a photo smaller than a tile: one tile
+    starts = tile_starts(4300, 2400, 400)
+    assert starts[0] == 0 and starts[-1] == 4300 - 2400
+    assert all(b - a <= 2400 - 400 for a, b in pairwise(starts))
+    windows = tile_windows(4300, 3500, 2400, 400)
+    assert len(windows) == 4
+    covered = np.zeros((3500, 4300), int)
+    for x0, y0, x1, y1, (cx0, cy0, cx1, cy1) in windows:
+        assert x0 <= cx0 < cx1 <= x1 and y0 <= cy0 < cy1 <= y1  # core inside its tile
+        covered[round(cy0):round(cy1), round(cx0):round(cx1)] += 1
+    assert (covered == 1).all()
+
+
+class FakeModel:
+    """Finds fixed plants (photo px) wherever a tile shows their whole box."""
+
+    def __init__(self, image, boxes):
+        self.image, self.boxes = image, boxes
+        self.info = {"detector": {"detections_per_image": 3}}
+
+    def predict(self, tile, min_plant_score, masks):
+        # where the tile lies in the photo: each fake pixel holds y * width + x
+        y0, x0 = divmod(int(tile[0, 0, 0]), self.image.shape[1])
+        h, w = tile.shape[:2]
+        return [{"box": [x - x0, y - y0, bw, bh], "plant_score": 0.9 - i / 10,
+                 "polygons": [[[x - x0, y - y0], [x - x0 + bw, y - y0], [x - x0, y - y0 + bh]]],
+                 "mask": np.zeros((h, w), bool)}
+                for i, (x, y, bw, bh) in enumerate(self.boxes)
+                if x0 <= x and y0 <= y and x + bw <= x0 + w and y + bh <= y0 + h]
+
+
+def test_predict_tiled_keeps_each_plant_once_in_photo_pixels():
+    height, width = 300, 500
+    image = np.arange(height * width, dtype=np.int64).reshape(height, width, 1)
+    boxes = [(10, 10, 20, 20),     # in one tile only
+             (240, 100, 20, 20)]   # in the overlap of both tiles
+    model = FakeModel(image, boxes)
+    plants, at_cap = predict_tiled(model, image, size=300, overlap=100)
+    assert sorted(p["box"][:2] for p in plants) == [[10, 10], [240, 100]]
+    assert all("mask" not in p for p in plants)
+    assert plants[1]["polygons"][0][0] == plants[1]["box"][:2]
+    assert not at_cap
+    model.info = {"detector": {"detections_per_image": 2}}  # the first tile holds both
+    assert predict_tiled(model, image, size=300, overlap=100)[1]  # a tile found its cap
