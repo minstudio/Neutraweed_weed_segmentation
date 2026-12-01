@@ -105,8 +105,8 @@ species against each tray's sowing:
   plant in a tray should be one of its sown broadleaf weeds. Broadleaf or grass is taken from
   the predicted class's family. So this is a precision: a SINAR called a grass is missed, not
   counted wrong. The headline counts only the trays whose sown weeds are all classes: t2, t3,
-  t5 and t9 (t6 has no broadleaf weed). In the VERHE trays (t4, t7, t8), no broadleaf name can
-  be right.
+  t5, t6 and t9 (in t6, ALOMY only, any broadleaf name is wrong). In the VERHE trays (t4, t7,
+  t8), no broadleaf name can be right.
 - **One sown broadleaf weed** (t3 and t9 VERPE, t4 and t8 VERHE, t5 SINAR; ALOMY in t3 and t4
   is a grass, and t6 has no broadleaf weed): every broadleaf plant is that species. So the
   share named so is an accuracy per species and day. It is given for all plants and for those
@@ -137,6 +137,39 @@ Limits:
   these species apart in a new setting; it doesn't measure field performance. OPPD's trays
   may make ALOMY and VERPE look easier than they will in fields.
 - Not a detector test: there are no boxes.
+
+## Results
+
+**2026-12-01, `weed_twostage_2026-11-05`** (10 Jan and 10 Feb, 72 photos; report in
+`runs/mesocosm/weed_twostage_2026-11-05/mesocosm_20261201_151910.md`, drawings next to it).
+**The model is not usable on these photos as it is.**
+
+- **Almost everything goes to the zero-shot model**: of 1,807 plants at plant score >= 0.5,
+  the export would name 3. Nine reach species probability >= 0.7, and 8 of them are surely
+  wrong: MATCH, BEAVA, SOLNI, FUMOF, and ALOMY in a wheat-only tray. The ninth is ALOMY in an
+  ALOMY tray, which could be wheat. The median species probability per treatment is
+  0.09-0.22. Reasons: low species probability 1,390, low plant score 1,011,
+  other_plant 408.
+- **Detection fails on dense or small plants.**
+  - VERPE carpets (t2, t3, t9) come out as a few huge regions that merge hundreds of
+    seedlings: 13-25 "plants" per 4 trays, median box 940 px in t9.
+  - Wheat rows come out as row stretches rather than single plants, and many tufts are
+    missed.
+  - No photo reaches the 300-detection cap.
+  - At the detector the trays are about 0.6 mm/px, inside the training range, so the cause is
+    density and seedling size more than scale. Running on tiles at native resolution would
+    test this.
+- **SINAR is recognised but not trusted.** In the SINAR-only trays (t5), 83% (Jan) and 72%
+  (Feb) of the broadleaf plants are named SINAR as top class, at probabilities of 0.1-0.4.
+  The headline, 48.7% of 191 broadleaf plants named as a sown weed, is mostly these.
+- **VERPE is never named** (0 of 40 broadleaf plants in VERPE-only trays). Its plants were not
+  found singly (see the carpets above), so this does not test the classifier on VERPE.
+- **VERHE is not recognised as "other".** Its trays (t4, t7, t8) give SOLNI, SINAR, BEAVA,
+  POROL and ECHCG. other_plant is 15-30% of the plants there, no more than in the wheat-only
+  trays.
+- **Wheat** is mostly ECHCG or other_plant (t1: ECHCG 95, other_plant 74, ALOMY 22). Since
+  ALOMY is named more in wheat-only trays (22) than in ALOMY-only ones (7), no ALOMY
+  prediction here means anything.
 
 ## Open questions for the partner
 
